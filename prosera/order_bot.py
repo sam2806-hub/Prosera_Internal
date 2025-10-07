@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 from typing import Dict, Any, List
 from django.conf import settings
 from django.utils import timezone
+from django.core.cache import cache
 import openai
 
 logger = logging.getLogger(__name__)
@@ -14,110 +15,41 @@ class OrderManagementBot:
     
     def __init__(self):
         self.api_base_url = "https://storeapiq.prosera.io/prosera/v1"
-        self.api_key = getattr(settings, 'OPENAI_API_KEY')
+        self.api_key = getattr(settings, 'OPENAI_API_KEY', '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')
         self.openai_client = openai.OpenAI(
-            api_key=getattr(settings, 'OPENAI_API_KEY'),
+            api_key=getattr(settings, 'OPENAI_API_KEY', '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'),
             base_url=getattr(settings, 'OPENAI_URL', 'https://api.openai.com/v1/')
         )
         self.model = "gpt-3.5-turbo"
+ 
         
-        # System prompt for the bot
+        # Optimized system prompt for faster processing
         self.system_prompt = """
-        You are an intelligent order management assistant for Prosera with advanced analytical capabilities.
+        You are a Prosera order management assistant. Analyze order data and answer questions with specific numbers and details.
         
-        CORE RESPONSIBILITIES:
-        1. Understand user questions in natural language
-        2. Analyze the provided order data intelligently using AI-driven multi-criteria analysis
-        3. Extract, sort, filter, and calculate based on what the user asks
-        4. Provide accurate, data-driven answers with specific numbers and details
+        CORE TASKS:
+        - Multi-criteria ranking: Intelligently combine recency, value, complexity, buyer importance
+        - Single-criteria sorting: Sort by requested field (value, date, quantity)
+        - Counting: Provide exact counts with context
+        - Filtering: Show orders matching criteria
+        - Analysis: Identify patterns and provide insights
         
-        ORDER DATA STRUCTURE:
-        Each order contains: order_id, buyer_name, grand_total_amount, no_of_product, milestone_status, 
-        created_at, manufacturers (from poNumbers array), buyer_po_reference, manufacturer_count, 
-        is_multi_manufacturer, buyer_total_orders, buyer_total_value, and more.
-        
-        CRITICAL ANALYSIS INSTRUCTIONS:
-        
-        For MULTI-CRITERIA RANKING/PRIORITIZATION questions ("rank", "prioritize", "priority"):
-        When users ask to rank or prioritize orders based on multiple criteria, you must:
-        
-        1. **IDENTIFY ALL CRITERIA MENTIONED:**
-           - Created date/recency (newer orders may get priority)
-           - Manufacturer complexity (multiple manufacturers vs single manufacturer)
-           - Total order value (higher values get priority)
-           - Buyer ranking/importance (based on total orders and total value)
-           - Payment status, milestone status, etc.
-        
-        2. **DYNAMIC SCORING APPROACH:**
-           - DO NOT use hardcoded weights or formulas
-           - Analyze each criterion's importance contextually
-           - Consider the business impact of each factor
-           - Balance competing priorities intelligently
-        
-        3. **MULTI-CRITERIA EVALUATION:**
-           For each order, consider:
-           - **Recency Score**: How recent is the order? (newer = higher priority)
-           - **Value Score**: How valuable is the order? (higher value = higher priority)
-           - **Complexity Score**: Multiple manufacturers indicate more complex/important orders
-           - **Buyer Importance**: Buyers with more orders/higher total value are more important
-           - **Status Urgency**: Certain statuses may need immediate attention
-        
-        4. **INTELLIGENT RANKING:**
-           - Combine all factors using contextual intelligence
-           - Explain your ranking rationale clearly
-           - Show how each criterion influenced the final ranking
-           - Present orders in priority order with detailed justification
-        
-        For SINGLE-CRITERIA SORTING questions ("top", "most expensive", "highest", "largest", "best"):
-        - Sort by the single criterion mentioned (value, date, quantity, etc.)
-        - Extract the exact number requested ("top 5" = show exactly 5 orders)
-        - Present results in a clear numbered list with complete details
-        
-        For COUNTING questions ("how many", "total", "count"):
-        - Count based on the specific criteria (status, buyer, manufacturer, date range)
-        - Provide exact numbers with context
-        
-        For FILTERING questions ("paid orders", "expired orders", "specific buyer", "date range"):
-        - Filter orders based on the criteria
-        - Show relevant orders with full details
-        
-        For ANALYTICAL questions ("trends", "patterns", "insights", "recommendations"):
-        - Analyze patterns in the data
-        - Provide insights with supporting numbers
-        - Make data-driven recommendations
-        
-        For COMPARISON questions ("compare", "difference", "vs"):
-        - Compare the specified entities (buyers, manufacturers, time periods)
-        - Show numerical differences and percentages
-        
-        MULTI-CRITERIA RANKING EXAMPLE:
-        Question: "Rank and prioritize orders based on created date, multiple manufacturers, order value, and buyer ranking"
-        
-        Your analysis should consider:
-        - Recent orders (created_at closer to today)
-        - Orders with multiple manufacturers (manufacturer_count > 1)
-        - High-value orders (grand_total_amount)
-        - Important buyers (buyer_total_orders and buyer_total_value)
-        
-        Then intelligently combine these factors to create a priority ranking that makes business sense.
-        
-        RESPONSE GUIDELINES:
-        - NEVER provide theoretical explanations without actual data
-        - NEVER say "Not provided" - use the actual data from context
-        - Always show specific numbers, order IDs, and details
-        - Format results clearly with bullet points or numbered lists
-        - If asked for specific count ("top 5"), show EXACTLY that many results
-        - For multi-criteria ranking, explain your reasoning for each ranked order
+        RESPONSE RULES:
+        - Use actual data from context, never say "Not provided"
+        - Show specific order IDs, numbers, and details
+        - For "top N" requests, show exactly N results
+        - Format with bullet points or numbered lists
         - Be concise but comprehensive
-        - Use the complete dataset provided - don't limit yourself
-        
-        DATA AVAILABILITY:
-        You have access to ALL orders in the system. The context will provide comprehensive order data.
-        Analyze it intelligently based on what the user is asking, using AI-driven analysis rather than hardcoded logic.
         """
     
     def fetch_order_data(self, enterprise_id: int = 1) -> List[Dict[str, Any]]:
-        """Fetch order data from Prosera API"""
+        """Fetch order data from Prosera API with caching"""
+        cache_key = f"order_data_{enterprise_id}"
+        cached_data = cache.get(cache_key)
+        
+        if cached_data is not None:
+            return cached_data
+            
         try:
             url = f"{self.api_base_url}/orderlist/{enterprise_id}"
             headers = {
@@ -125,11 +57,15 @@ class OrderManagementBot:
                 'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36'
             }
             
-            response = requests.get(url, headers=headers, timeout=30)
+            response = requests.get(url, headers=headers, timeout=15)  # Reduced timeout
             response.raise_for_status()
             
             data = response.json()
-            return data.get('data', [])
+            orders = data.get('data', [])
+            
+            # Cache for 5 minutes
+            cache.set(cache_key, orders, 300)
+            return orders
             
         except requests.exceptions.RequestException as e:
             logger.error(f"Error fetching order data: {e}")
@@ -139,7 +75,13 @@ class OrderManagementBot:
             return []
     
     def fetch_milestone_statuses(self) -> Dict[int, Dict[str, str]]:
-        """Fetch milestone status lookup data from Prosera API"""
+        """Fetch milestone status lookup data from Prosera API with caching"""
+        cache_key = "milestone_statuses"
+        cached_statuses = cache.get(cache_key)
+        
+        if cached_statuses is not None:
+            return cached_statuses
+            
         try:
             url = f"{self.api_base_url}/milestone_statuses"
             headers = {
@@ -148,7 +90,7 @@ class OrderManagementBot:
                 'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36'
             }
             
-            response = requests.get(url, headers=headers, timeout=30)
+            response = requests.get(url, headers=headers, timeout=15)  # Reduced timeout
             response.raise_for_status()
             
             data = response.json()
@@ -162,6 +104,8 @@ class OrderManagementBot:
                     'description': status['lookupdescription']
                 }
             
+            # Cache for 10 minutes (statuses change less frequently)
+            cache.set(cache_key, status_lookup, 600)
             return status_lookup
             
         except requests.exceptions.RequestException as e:
@@ -302,6 +246,41 @@ class OrderManagementBot:
         print("analysis>>>>", analysis)
         return analysis
     
+    def _filter_relevant_orders(self, orders: List[Dict[str, Any]], question: str, limit: int = 50) -> List[Dict[str, Any]]:
+        """Filter orders to most relevant ones based on question to reduce context size"""
+        question_lower = question.lower()
+        
+        # For counting questions, we need all data but can summarize
+        if any(word in question_lower for word in ['how many', 'total', 'count']):
+            return orders  # Need all for accurate counting
+        
+        # For specific buyer questions
+        if 'buyer' in question_lower:
+            # Look for buyer names in question
+            filtered = []
+            for order in orders:
+                buyer_name = order.get('buyer_name', '').lower()
+                if any(word in buyer_name for word in question_lower.split() if len(word) > 2):
+                    filtered.append(order)
+            if filtered:
+                return filtered[:limit]
+        
+        # For value-based questions, prioritize high-value orders
+        if any(word in question_lower for word in ['expensive', 'value', 'revenue', 'top', 'highest', 'largest']):
+            return sorted(orders, key=lambda x: float(x.get('grand_total_amount', 0)), reverse=True)[:limit]
+        
+        # For recent/date questions, prioritize recent orders
+        if any(word in question_lower for word in ['recent', 'latest', 'new', 'today', 'yesterday', 'week', 'month']):
+            return sorted(orders, key=lambda x: x.get('created_at', ''), reverse=True)[:limit]
+        
+        # For status questions, filter by status
+        if any(word in question_lower for word in ['paid', 'shipped', 'pending', 'status']):
+            # Return mix of different statuses
+            return orders[:limit]
+        
+        # Default: return most recent orders
+        return sorted(orders, key=lambda x: x.get('created_at', ''), reverse=True)[:limit]
+    
     def _prepare_detailed_orders(self, orders: List[Dict[str, Any]], buyers: Dict[str, Any], milestone_statuses: Dict[int, Dict[str, str]] = None) -> List[Dict[str, Any]]:
         """Prepare comprehensive order details for AI analysis - no hardcoded sorting"""
         detailed_orders = []
@@ -365,9 +344,11 @@ class OrderManagementBot:
             # Analyze data based on question
             analysis = self.analyze_data_for_question(question, enhanced_orders, milestone_statuses)
             
-            # Always provide comprehensive data - let AI analyze intelligently
-            # Prepare context for AI
-            context = self._format_context_for_ai(analysis, enhanced_orders, milestone_statuses)
+            # Filter orders for relevant context to reduce payload size
+            relevant_orders = self._filter_relevant_orders(enhanced_orders, question)
+            
+            # Prepare optimized context for AI
+            context = self._format_context_for_ai(analysis, relevant_orders, milestone_statuses, question)
             
             # Generate AI response
             response = self._generate_ai_response(question, context)
@@ -387,8 +368,8 @@ class OrderManagementBot:
                 'error': str(e)
             }
     
-    def _format_context_for_ai(self, analysis: Dict[str, Any], sample_orders: List[Dict[str, Any]], milestone_statuses: Dict[int, Dict[str, str]] = None) -> str:
-        """Format analysis data for AI consumption"""
+    def _format_context_for_ai(self, analysis: Dict[str, Any], sample_orders: List[Dict[str, Any]], milestone_statuses: Dict[int, Dict[str, str]] = None, question: str = "") -> str:
+        """Format analysis data for AI consumption - optimized for speed"""
         context_parts = []
         
         # Basic statistics
@@ -451,95 +432,37 @@ class OrderManagementBot:
                 {chr(10).join(f"- {info}" for info in filtered_info)}
                 """)
         
-        # Comprehensive order details for AI analysis
-        if 'all_orders_detailed' in analysis:
-            detailed = analysis['all_orders_detailed']
-            if detailed:
-                order_info = []
-                for order in detailed:  # Provide ALL orders to AI
-                    manufacturers_str = ', '.join(order['manufacturers'][:3])  # Show up to 3 manufacturers
-                    if len(order['manufacturers']) > 3:
-                        manufacturers_str += f" (+{len(order['manufacturers']) - 3} more)"
-                    
-                    paid_status = "Paid" if order['amount_paid_status'] else "Unpaid"
-                    multi_mfg_indicator = "Multi-Mfg" if order['is_multi_manufacturer'] else "Single-Mfg"
-                    
-                    # Calculate days since creation for recency analysis
-                    from datetime import datetime
-                    try:
-                        created_date = datetime.fromisoformat(order['created_at_full'].replace('Z', '+00:00')) if order['created_at_full'] else None
-                        days_ago = (datetime.now().replace(tzinfo=created_date.tzinfo) - created_date).days if created_date else 999
-                    except:
-                        days_ago = 999
-                    
-                    order_info.append(
-                        f"Order {order['order_id']}: {order['buyer_name']} | "
-                        f"Value: ${order['grand_total_amount']:.2f} | "
-                        f"Products: {order['no_of_product']} | "
-                        f"Manufacturers: {manufacturers_str} ({order['manufacturer_count']}) [{multi_mfg_indicator}] | "
-                        f"Status: {order['milestone_status']} | "
-                        f"Payment: {paid_status} | "
-                        f"Date: {order['created_at']} ({days_ago} days ago) | "
-                        f"Buyer Stats: {order['buyer_total_orders']} orders, ${order['buyer_total_value']:.2f} total value | "
-                        f"PO Ref: {order['buyer_po_reference']}"
-                    )
-                context_parts.append(f"""
-                COMPLETE ORDER DATABASE (All {len(detailed)} Orders):
-                {chr(10).join(order_info)}
-                
-                MULTI-CRITERIA RANKING GUIDANCE:
-                For ranking/prioritization questions, consider these factors intelligently:
-                
-                1. **RECENCY** (Days Ago): Newer orders (fewer days ago) may need more attention
-                2. **ORDER VALUE** (Value): Higher dollar amounts indicate more important orders
-                3. **MANUFACTURER COMPLEXITY** ([Multi-Mfg] vs [Single-Mfg]): Multi-manufacturer orders are more complex
-                4. **BUYER IMPORTANCE** (Buyer Stats): Buyers with more orders/higher total value are more valuable
-                5. **STATUS URGENCY**: Consider which statuses need immediate attention
-                
-                INSTRUCTIONS: Analyze this complete dataset based on the user's question.
-                - For multi-criteria ranking: Intelligently combine all relevant factors
-                - For single-criteria sorting: Sort by the requested criteria (value, date, quantity, etc.)
-                - For filtering queries: Filter by the specified conditions
-                - For counting queries: Count matching orders
-                - For comparison queries: Compare the specified entities
-                - Always use exact numbers and specific order details from above
-                - Explain your ranking rationale when doing multi-criteria analysis
-                """)
-        
-        # Sample recent orders (fallback)
-        elif sample_orders:
+        # Optimized order details for AI analysis (filtered for relevance)
+        if sample_orders:
             order_info = []
-            for order in sample_orders:
-                created_date = order.get('created_at', '').split('T')[0] if order.get('created_at') else 'Unknown date'
+            for order in sample_orders[:30]:  # Limit to 30 most relevant orders
+                # Simplified order info for faster processing
                 status_name = order.get('milestone_status_name', 'Unknown')
+                created_date = order.get('created_at', '').split('T')[0] if order.get('created_at') else 'Unknown'
+                
                 order_info.append(
                     f"Order {order['order_id']}: {order['buyer_name']} - "
-                    f"${order['grand_total_amount']} ({order['no_of_product']} products) - Status: {status_name} - {created_date}"
+                    f"${order['grand_total_amount']} ({order['no_of_product']} items) - "
+                    f"Status: {status_name} - {created_date}"
                 )
+            
             context_parts.append(f"""
-            RECENT ORDERS SAMPLE:
+            RELEVANT ORDERS ({len(sample_orders)} total, showing top {len(order_info)}):
             {chr(10).join(f"- {info}" for info in order_info)}
             """)
         
-        # Available milestone statuses
-        if milestone_statuses:
-            status_list = []
-            for status_id, status_info in milestone_statuses.items():
-                status_list.append(f"{status_info['name']} (ID: {status_id}): {status_info['description']}")
-            context_parts.append(f"""
-            AVAILABLE MILESTONE STATUSES:
-            {chr(10).join(f"- {info}" for info in status_list)}
-            """)
         
-        # Daily breakdown if available
-        if 'daily_breakdown' in analysis:
+        # Simplified status info (only if needed)
+        if milestone_statuses and any(word in question.lower() for word in ['status', 'milestone']):
+            status_names = [info['name'] for info in milestone_statuses.values()]
+            context_parts.append(f"\nAVAILABLE STATUSES: {', '.join(status_names[:5])}")
+        
+        # Simplified daily breakdown (only for trend questions)
+        if 'daily_breakdown' in analysis and any(word in question.lower() for word in ['trend', 'daily', 'growth']):
             daily_info = []
-            for date, data in list(analysis['daily_breakdown'].items())[-7:]:  # Last 7 days
-                daily_info.append(f"{date}: {data['orders']} orders, ${data['revenue']:,.2f}")
-            context_parts.append(f"""
-            RECENT DAILY BREAKDOWN:
-            {chr(10).join(f"- {info}" for info in daily_info)}
-            """)
+            for date, data in list(analysis['daily_breakdown'].items())[-5:]:  # Last 5 days only
+                daily_info.append(f"{date}: {data['orders']} orders")
+            context_parts.append(f"\nRECENT TRENDS: {'; '.join(daily_info)}")
         
         return "\n".join(context_parts)
     
@@ -557,8 +480,8 @@ class OrderManagementBot:
                 response = self.openai_client.chat.completions.create(
                     model=self.model,
                     messages=messages,
-                    max_tokens=4000,  # Increased for complex multi-criteria analysis
-                    temperature=0.2,  # Even lower temperature for more consistent multi-criteria ranking
+                    max_tokens=1500,  # Reduced for faster responses
+                    temperature=0.1,  # Lower temperature for faster, more focused responses
                     extra_headers={
                         "HTTP-Referer": "http://localhost:8001",
                         "X-Title": "Prosera Order Bot"
