@@ -14,9 +14,9 @@ class OrderManagementBot:
     
     def __init__(self):
         self.api_base_url = "https://storeapiq.prosera.io/prosera/v1"
-        self.api_key = getattr(settings, 'OPENAI_API_KEY', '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')
+        self.api_key = getattr(settings, 'OPENAI_API_KEY')
         self.openai_client = openai.OpenAI(
-            api_key=getattr(settings, 'OPENAI_API_KEY', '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'),
+            api_key=getattr(settings, 'OPENAI_API_KEY'),
             base_url=getattr(settings, 'OPENAI_URL', 'https://api.openai.com/v1/')
         )
         self.model = "gpt-3.5-turbo"
