@@ -151,7 +151,7 @@ import os
 from dotenv import load_dotenv
 load_dotenv()
 
-OPENROUTER_API_KEY = os.getenv('OPENROUTER_API_KEY', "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")
+OPENROUTER_API_KEY = os.getenv('OPENROUTER_API_KEY')
 OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1'
 
 # Cache Configuration
