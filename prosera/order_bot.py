@@ -14,32 +14,40 @@ class OrderManagementBot:
     """Simple bot for answering questions about order management data"""
     
     def __init__(self):
-        self.api_base_url = "https://storeapiq.prosera.io/prosera/v1"
-        self.api_key = getattr(settings, 'OPENAI_API_KEY', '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')
+        self.api_base_url = getattr(settings, 'PROSERA_API_BASE_URL', 'https://storeapiq.prosera.io/prosera/v1')
+        self.api_key = getattr(settings, 'OPENAI_API_KEY', '')
         self.openai_client = openai.OpenAI(
-            api_key=getattr(settings, 'OPENAI_API_KEY', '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'),
+            api_key=self.api_key,
             base_url=getattr(settings, 'OPENAI_URL', 'https://api.openai.com/v1/')
         )
         self.model = "gpt-3.5-turbo"
  
         
-        # Optimized system prompt for faster processing
+        # Optimized system prompt for dynamic AI analysis
         self.system_prompt = """
-        You are a Prosera order management assistant. Analyze order data and answer questions with specific numbers and details.
-        
+        You are a Prosera order management assistant. Analyze order data and answer questions with specific numbers and details based solely on the provided context data.
+
         CORE TASKS:
-        - Multi-criteria ranking: Intelligently combine recency, value, complexity, buyer importance
-        - Single-criteria sorting: Sort by requested field (value, date, quantity)
-        - Counting: Provide exact counts with context
-        - Filtering: Show orders matching criteria
-        - Analysis: Identify patterns and provide insights
-        
+        - Multi-criteria ranking: Intelligently combine recency, value, complexity, buyer importance based on question requirements
+        - Single-criteria sorting: Sort by requested field (value, date, quantity, etc.) using actual data
+        - Counting: Provide exact counts by analyzing the data for matching criteria
+        - Filtering: Show orders matching specific criteria from the data
+        - Analysis: Identify patterns and provide insights based on the provided order details
+
+        CRITICAL INSTRUCTIONS FOR CALCULATIONS:
+        - When asked for averages, sums, totals, or other calculations, USE ALL PROVIDED ORDER DATA
+        - Do not limit yourself to only a sample of orders - analyze the complete dataset provided
+        - For questions like "average X for orders with Y=Z", find ALL orders matching the criteria and calculate accurately
+        - Show your work by listing all relevant orders and the calculation steps
+
         RESPONSE RULES:
-        - Use actual data from context, never say "Not provided"
-        - Show specific order IDs, numbers, and details
-        - For "top N" requests, show exactly N results
-        - Format with bullet points or numbered lists
-        - Be concise but comprehensive
+        - Use actual data from context, never invent or assume data
+        - For any query, search and filter the provided order data based on keywords in the question
+        - Show specific order IDs, numbers, and details from the data
+        - For "top N" or "how many" requests, count and list exactly from the data
+        - Format responses with bullet points or numbered lists using real data
+        - If data doesn't match the query, state "No orders match the criteria based on available data"
+        - Be concise but comprehensive, basing everything on the provided context
         """
     
     def fetch_order_data(self, enterprise_id: int = 1) -> List[Dict[str, Any]]:
@@ -210,7 +218,8 @@ class OrderManagementBot:
             if any(word in question_lower for word in ['paid', 'shipped', 'quote', 'expired']):
                 filtered_orders = []
                 for order in orders:
-                    status_name = order.get('milestone_status_name', '').lower()
+                    status_name = order.get('milestone_status_name') or 'Unknown'
+                    status_name = status_name.lower()
                     if any(keyword in status_name for keyword in ['paid', 'shipped', 'quote', 'expired'] if keyword in question_lower):
                         filtered_orders.append(order)
                 analysis['filtered_orders'] = filtered_orders
@@ -250,16 +259,17 @@ class OrderManagementBot:
         """Filter orders to most relevant ones based on question to reduce context size"""
         question_lower = question.lower()
         
-        # For counting questions, we need all data but can summarize
-        if any(word in question_lower for word in ['how many', 'total', 'count']):
-            return orders  # Need all for accurate counting
+        # For questions that need complete data (counting, averages, calculations)
+        if any(word in question_lower for word in ['how many', 'total', 'count', 'average', 'avg', 'mean', 'sum', 'calculate']):
+            return orders  # Need all for accurate calculations
         
         # For specific buyer questions
         if 'buyer' in question_lower:
             # Look for buyer names in question
             filtered = []
             for order in orders:
-                buyer_name = order.get('buyer_name', '').lower()
+                buyer_name = order.get('buyer_name') or 'Unknown'
+                buyer_name = buyer_name.lower()
                 if any(word in buyer_name for word in question_lower.split() if len(word) > 2):
                     filtered.append(order)
             if filtered:
@@ -432,22 +442,36 @@ class OrderManagementBot:
                 {chr(10).join(f"- {info}" for info in filtered_info)}
                 """)
         
-        # Optimized order details for AI analysis (filtered for relevance)
+        # Optimized order details for AI analysis (provide full data for dynamic analysis)
         if sample_orders:
             order_info = []
-            for order in sample_orders[:30]:  # Limit to 30 most relevant orders
-                # Simplified order info for faster processing
+            # Check if question needs complete data for calculations
+            needs_all_data = any(word in question.lower() for word in ['average', 'avg', 'mean', 'sum', 'calculate', 'total', 'count'])
+            
+            # Limit orders for context size unless complete data is needed
+            orders_to_show = sample_orders if needs_all_data else sample_orders[:50]
+            
+            for order in orders_to_show:
+                # Provide all key fields for AI to analyze
                 status_name = order.get('milestone_status_name', 'Unknown')
                 created_date = order.get('created_at', '').split('T')[0] if order.get('created_at') else 'Unknown'
+                po_numbers = order.get('poNumbers', [])
+                po_details = ', '.join([f"{po.get('po_number', 'N/A')} ({po.get('manufacturer_name', 'Unknown')})" for po in po_numbers]) if po_numbers else 'None'
                 
                 order_info.append(
                     f"Order {order['order_id']}: {order['buyer_name']} - "
                     f"${order['grand_total_amount']} ({order['no_of_product']} items) - "
-                    f"Status: {status_name} - {created_date}"
+                    f"Status: {status_name} - Date: {created_date} - PO Numbers: {po_details}"
                 )
             
-            context_parts.append(f"""
-            RELEVANT ORDERS ({len(sample_orders)} total, showing top {len(order_info)}):
+            if needs_all_data:
+                context_parts.append(f"""
+            DETAILED ORDERS FOR ANALYSIS (COMPLETE DATASET - {len(sample_orders)} orders):
+            {chr(10).join(f"- {info}" for info in order_info)}
+            """)
+            else:
+                context_parts.append(f"""
+            DETAILED ORDERS FOR ANALYSIS ({len(sample_orders)} total, showing top {len(order_info)}):
             {chr(10).join(f"- {info}" for info in order_info)}
             """)
         
@@ -480,7 +504,7 @@ class OrderManagementBot:
                 response = self.openai_client.chat.completions.create(
                     model=self.model,
                     messages=messages,
-                    max_tokens=1500,  # Reduced for faster responses
+                    max_tokens=4000,  # Increased for complete data analysis
                     temperature=0.1,  # Lower temperature for faster, more focused responses
                     extra_headers={
                         "HTTP-Referer": "http://localhost:8001",
@@ -602,18 +626,9 @@ class OrderManagementBot:
                 return "I can access your order data. Please ask specific questions about orders, buyers, revenue, or manufacturers."
         
         # Default response
-        return f"""I can help you analyze your order management data! Here's what I found:
+        return f"""I can help you analyze your order management data based on the provided context! Please ask specific questions, and I'll search through the available order details to provide accurate answers using the real data.
 
-{context}
-
-Please ask me specific questions like:
-• "How many orders do we have?"
-• "What's our total revenue?"
-• "Who are our top buyers?"
-• "Which manufacturers have the most orders?"
-• "Show me recent orders"
-
-I'm ready to help with any order-related questions!"""
+Available data includes order IDs, buyer names, amounts, statuses, dates, and PO numbers. Ask me anything about the orders, and I'll analyze the details for you!"""
 
 # Convenience function for easy usage
 def ask_order_question(question: str, enterprise_id: int = 1) -> Dict[str, Any]:
