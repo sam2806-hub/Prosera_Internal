@@ -11,7 +11,7 @@ urlpatterns = [
     path('bot/', views.bot_interface, name='bot_interface'),
     
     # Main Q&A endpoint
-    path('api/ask/', views.ask_question, name='ask_question'),
+    path('ai/insights/ask', views.ask_question, name='ask_question'),
     
     # Data endpoints
     path('api/data/summary/', views.data_summary, name='data_summary'),

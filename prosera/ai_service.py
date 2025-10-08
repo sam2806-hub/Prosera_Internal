@@ -15,9 +15,9 @@ class ProseraAIChatbot:
     """AI Chatbot for Prosera order data analysis"""
     
     def __init__(self):
-        self.api_key = settings.OPENROUTER_API_KEY
-        self.base_url = settings.OPENROUTER_BASE_URL
-        self.model = "openai/gpt-3.5-turbo"  # Free model alternative
+        self.api_key = settings.OPENAI_API_KEY
+        self.base_url = "https://api.openai.com/v1"
+        self.model = "gpt-3.5-turbo"
         self.data_service = DataAnalysisService()
         self.prosera_api = ProseraAPIService()
         
@@ -352,3 +352,4 @@ class ProseraAIChatbot:
         except Exception as e:
             logger.error(f"Error generating insights report: {e}")
             return "Unable to generate insights report at this time."
+
